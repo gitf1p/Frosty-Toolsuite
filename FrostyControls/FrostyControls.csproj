@@ -108,6 +108,7 @@
     <Compile Include="FrostyTabItem.cs" />
     <Compile Include="FrostyWatermarkTextBox.cs" />
     <Compile Include="FrostyWindow.cs" />
+    <Compile Include="FrostyWine.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
     </Compile>

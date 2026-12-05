@@ -41,6 +41,8 @@ namespace FrostyEditor
 
         public App()
         {
+            FrostyWine.ApplyRenderSettings();
+
             Assembly entryAssembly = Assembly.GetEntryAssembly();
             Version = entryAssembly.GetName().Version.ToString();
 

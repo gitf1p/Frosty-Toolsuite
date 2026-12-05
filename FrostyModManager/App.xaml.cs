@@ -47,6 +47,8 @@ namespace FrostyModManager
 
         public App()
         {
+            Frosty.Controls.FrostyWine.ApplyRenderSettings();
+
             Assembly entryAssembly = Assembly.GetEntryAssembly();
             Version = entryAssembly.GetName().Version.ToString();
 

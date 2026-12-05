@@ -1642,32 +1642,10 @@
                             </ScrollViewer>
 
                             <Grid Margin="4">
-                                <!--
-                                    NOTE: CanContentScroll has been REMOVED from
-                                    here. ScrollContentPresenter.CanContentScroll
-                                    is an internal-set CLR property — XAML outside
-                                    the WPF assembly cannot set it, so the attribute
-                                    was silently ignored (the presenter stayed at
-                                    its default False, which killed IScrollInfo
-                                    hookup and broke virtualization).
-
-                                    CanContentScroll is now set on the ScrollViewer
-                                    itself (see the <Setter Property="CanContentScroll"
-                                    Value="True"/> at the top of this Style). The
-                                    ScrollViewer.OnApplyTemplate propagates True to
-                                    the presenter via the internal setter, which
-                                    makes HookUpScrolling() take the IScrollInfo
-                                    path and correctly wire panel.ScrollOwner.
-
-                                    CanHorizontallyScroll / CanVerticallyScroll are
-                                    KEPT here because they ARE public settable DPs
-                                    on ScrollContentPresenter, and the original
-                                    False values were another known virtualization
-                                    breaker (panel couldn't report scrollability).
-                                -->
                                 <ScrollContentPresenter Name="PART_ScrollContentPresenter"
                                                         Content="{TemplateBinding Content}"
                                                         ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                        CanContentScroll="{TemplateBinding CanContentScroll}"
                                                         KeyboardNavigation.DirectionalNavigation="Local"
                                                         CanHorizontallyScroll="True"
                                                         CanVerticallyScroll="True" />

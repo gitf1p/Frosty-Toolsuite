@@ -74,6 +74,17 @@ namespace Frosty.Core.Windows
         {
             InitializeComponent();
 
+            if (Frosty.Controls.FrostyWine.IsWine)
+            {
+                // layered windows and blur effects are expensive under Wine
+                AllowsTransparency = false;
+                ResizeMode = ResizeMode.NoResize;
+                Background = System.Windows.Media.Brushes.Black;
+                Width = taskBorder.Width;
+                Height = taskBorder.Height;
+                taskBorder.Effect = null;
+            }
+
             taskTextBlock.Text = task;
             Progress = 0.0;
             Status = initialStatus;
