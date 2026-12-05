@@ -1,36 +1,96 @@
-
-name: Build Frosty FIFA 17
+name: Build
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: windows-2025-vs2026
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      SOLUTION: FrostyEditor/FrostyEditor.sln
+      CONFIGURATION: Release - Final
 
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - name: Check out
+        uses: actions/checkout@v7
 
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v3
-
-      - name: Setup NuGet
-        uses: nuget/setup-nuget@v3
-
-      - name: Restore dependencies
-        run: nuget restore FrostyEditor\FrostyEditor.sln
-
-      - name: Compile Frosty
+      # Plugins/FrostyShaderDataPlugin is a submodule entry without a .gitmodules URL,
+      # so its source cannot be fetched. This edits only the runner's copy of the solution.
+      - name: Skip ShaderDataPlugin if its source is missing
         shell: pwsh
         run: |
-          msbuild FrostyEditor\FrostyEditor.sln /m `
-            "/p:Configuration=Release - Final" `
-            /p:Platform=x64
+          if (Test-Path 'Plugins/FrostyShaderDataPlugin/ShaderDataPlugin.csproj') { exit 0 }
+          $text = Get-Content $env:SOLUTION -Raw
+          $entry = '(?m)^Project\([^\r\n]*ShaderDataPlugin\.csproj[^\r\n]*"(\{[0-9A-Fa-f-]+\})"\r?\nEndProject\r?\n'
+          if ($text -notmatch $entry) { exit 0 }
+          $guid = [regex]::Escape($Matches[1])
+          $text = $text -replace $entry, ''
+          $text = $text -replace "(?m)^[^\r\n]*$guid[^\r\n]*\r?\n", ''
+          Set-Content $env:SOLUTION $text -NoNewline -Encoding utf8BOM
+          Write-Host '::warning::ShaderDataPlugin source is missing, so it was left out of this build'
 
-      - name: Upload compiled files
-        uses: actions/upload-artifact@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild -property installationPath
+          if (-not $vs) { throw 'Visual Studio with MSBuild was not found' }
+
+          $arguments = @(
+            $env:SOLUTION
+            '/restore'
+            '/m'
+            '/verbosity:minimal'
+            '/binaryLogger:build.binlog'
+            "/p:Configuration=$env:CONFIGURATION"
+            '/p:Platform=x64'
+          )
+
+          # The C++ projects ask for v145. Fall back to the newest toolset if the image lacks it.
+          $toolsets = Get-ChildItem "$vs\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets" -Directory |
+            Where-Object Name -Match '^v\d{3}$' |
+            Select-Object -ExpandProperty Name |
+            Sort-Object -Unique
+          Write-Host "Visual Studio: $vs"
+          Write-Host "Toolsets: $($toolsets -join ', ')"
+          if ($toolsets -and $toolsets -notcontains 'v145') {
+            $newest = $toolsets | Select-Object -Last 1
+            Write-Host "::warning::Toolset v145 is not installed, building with $newest"
+            $arguments += "/p:PlatformToolset=$newest"
+          }
+
+          & "$vs\MSBuild\Current\Bin\MSBuild.exe" @arguments
+          exit $LASTEXITCODE
+
+      - name: Upload Frosty Editor
+        uses: actions/upload-artifact@v7
         with:
-          name: Frosty-FIFA17-Release
-          path: FrostyEditor\bin\Release\Final\
+          name: FrostyEditor
+          path: FrostyEditor/bin/Release/Final/
           if-no-files-found: error
+
+      - name: Upload Frosty Mod Manager
+        uses: actions/upload-artifact@v7
+        with:
+          name: FrostyModManager
+          path: FrostyModManager/bin/Release/Final/
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build.binlog
+          if-no-files-found: ignore

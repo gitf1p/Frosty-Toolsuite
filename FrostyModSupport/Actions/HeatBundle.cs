@@ -479,6 +479,10 @@ namespace Frosty.ModSupport
             {
                 lock (Locker)
                 {
+                    // skip indices used by the game, those files are linked into ModData
+                    while (File.Exists(parent.fs.BasePath + "Patch\\" + catalog + "\\cas_" + CasFiles[catalog].ToString("D2") + ".cas"))
+                        CasFiles[catalog]++;
+
                     casFileIndex = CasFiles[catalog];
                     CasFiles[catalog]++;
                 }

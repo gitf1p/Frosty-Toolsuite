@@ -15,8 +15,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -175,42 +173,17 @@ namespace Frosty.ModSupport
             }
         }
 
-        private struct HardLinkStruct
+        private class FileLink
         {
-            public readonly string dest;
-            public readonly string src;
-            public readonly bool isFolder;
+            public string Dest { get; set; }
+            public string Source { get; set; }
 
-            public HardLinkStruct(string inDst, string inSrc, bool inFolder)
+            public FileLink(string dest, string source)
             {
-                dest = inDst;
-                src = inSrc;
-                isFolder = inFolder;
+                Dest = dest;
+                Source = source;
             }
-        };
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct ByHandleFileInformation
-        {
-            public uint FileAttributes;
-            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
-            public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
-            public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
-            public uint VolumeSerialNumber;
-            public uint FileSizeHigh;
-            public uint FileSizeLow;
-            public uint NumberOfLinks;
-            public uint FileIndexHigh;
-            public uint FileIndexLow;
         }
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateHardLinkW")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool CreateHardLink(string fileName, string existingFileName, IntPtr securityAttributes);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetFileInformationByHandle(SafeFileHandle fileHandle, out ByHandleFileInformation fileInformation);
 
         private FileSystem fs;
         private ResourceManager rm;
@@ -234,6 +207,7 @@ namespace Frosty.ModSupport
         private static int chunksBundleHash = Fnv1.HashString("chunks");
         private Dictionary<int, Dictionary<int, Dictionary<uint, CatResourceEntry>>> resources = new Dictionary<int, Dictionary<int, Dictionary<uint, CatResourceEntry>>>();
         private string modDirName = "ModData";
+        private const string LinkListName = "links.json";
 
         public ILogger Logger { get => logger; set => logger = value; }
 
@@ -1397,7 +1371,9 @@ namespace Frosty.ModSupport
 
                 // check if the mod data needs recreating
                 // ie. mod change or patch
-                if (!IsSamePatch(modDataPath + patchPath) || !oldModInfoList.SequenceEqual(currentModInfoList))
+                // unlike symbolic links, hard links keep pointing at the old data when a game
+                // update or repair replaces a file, so they have to be verified too
+                if (!IsSamePatch(modDataPath + patchPath) || !oldModInfoList.SequenceEqual(currentModInfoList) || !AreLinksCurrent(Path.Combine(modDataPath, patchPath, LinkListName)))
                     needsModding = true;
             }
 
@@ -1529,89 +1505,34 @@ namespace Frosty.ModSupport
                 Logger.Log("Cleaning Up ModData");
                 App.Logger.Log("Cleaning Up ModData");
 
-                List<HardLinkStruct> cmdArgs = new List<HardLinkStruct>();
-                bool newInstallation = false;
+                List<FileLink> links = new List<FileLink>();
 
                 fs.ResetManifest();
                 if (!DeleteSelectFiles(modDataPath + patchPath))
                 {
                     if (!Directory.Exists(modDataPath))
                     {
-                        newInstallation = true;
                         Logger.Log("Creating ModData");
 
                         // create mod path
                         Directory.CreateDirectory(modDataPath);
+                    }
+                }
 
-                        if (ProfilesLibrary.DataVersion == (int)ProfileVersion.StarWarsBattlefrontII)
-                        {
-                            if (!Directory.Exists(modDataPath + "Data"))
-                                Directory.CreateDirectory(modDataPath + "Data");
-                            cmdArgs.Add(new HardLinkStruct(modDataPath + "Data/Win32", fs.BasePath + "Data/Win32", true));
-                        }
-                        if (ProfilesLibrary.DataVersion == (int)ProfileVersion.Battlefield5) //bfv doesnt have a patch directory so we need to rebuild the data folder structure instead
-                        {
-                            if (!Directory.Exists(modDataPath + "Data"))
-                                Directory.CreateDirectory(modDataPath + "Data");
+                // link the unmodified data folders
+                if (!TryCreateLinks(() => LinkBaseFolders(modDataPath, patchPath)))
+                    return -1;
 
-                            foreach (string casFilename in Directory.EnumerateFiles(fs.BasePath + patchPath, "*.cas", SearchOption.AllDirectories))
-                            {
-                                FileInfo casFi = new FileInfo(casFilename);
-                                string destPath = casFi.Directory.FullName.ToLower().Replace("\\" + patchPath.ToLower(), "\\" + modDirName.ToLower() + "\\" + patchPath.ToLower());
-                                string tempPath = Path.Combine(destPath, casFi.Name);
+                // titles without a patch directory, and those keeping cas files outside of
+                // the catalog folders, need every patch cas file linked
+                if (patchPath == "Data" || ProfilesLibrary.DataVersion == (int)ProfileVersion.Fifa19 || ProfilesLibrary.DataVersion == (int)ProfileVersion.Madden20 || ProfilesLibrary.DataVersion == (int)ProfileVersion.Fifa20 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeedHeat)
+                {
+                    foreach (string casFilename in Directory.EnumerateFiles(fs.BasePath + patchPath, "*.cas", SearchOption.AllDirectories))
+                    {
+                        FileInfo casFi = new FileInfo(casFilename);
+                        string destPath = casFi.Directory.FullName.ToLower().Replace("\\" + patchPath.ToLower(), "\\" + modDirName.ToLower() + "\\" + patchPath.ToLower());
 
-                                if (!Directory.Exists(destPath))
-                                    Directory.CreateDirectory(destPath);
-
-                                cmdArgs.Add(new HardLinkStruct(tempPath, casFi.FullName, false));
-                            }
-                        }
-                        else
-                        {
-                            // data path
-                            cmdArgs.Add(new HardLinkStruct(modDataPath + "Data", fs.BasePath + "Data", true));
-                        }
-
-                        if (ProfilesLibrary.DataVersion == (int)ProfileVersion.DragonAgeInquisition || ProfilesLibrary.DataVersion == (int)ProfileVersion.Battlefield4 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeed || ProfilesLibrary.DataVersion == (int)ProfileVersion.PlantsVsZombiesGardenWarfare2 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeedRivals)
-                        {
-                            // create update dir if it does not exist
-                            if (!Directory.Exists(modDataPath + "Update"))
-                                Directory.CreateDirectory(modDataPath + "Update");
-
-                            // update paths
-                            foreach (string path in Directory.EnumerateDirectories(fs.BasePath + "Update"))
-                            {
-                                DirectoryInfo di = new DirectoryInfo(path);
-
-                                // ignore the patch directory
-                                if (di.Name.ToLower() != "patch")
-                                    cmdArgs.Add(new HardLinkStruct(modDataPath + "Update/" + di.Name, di.FullName, true));
-                            }
-                        }
-                        else if (ProfilesLibrary.DataVersion != (int)ProfileVersion.Fifa17)
-                        {
-                            // update path
-                            cmdArgs.Add(new HardLinkStruct(modDataPath + "Update", fs.BasePath + "Update", true));
-                        }
-
-                        if (ProfilesLibrary.DataVersion == (int)ProfileVersion.Fifa19 || ProfilesLibrary.DataVersion == (int)ProfileVersion.Madden20 || ProfilesLibrary.DataVersion == (int)ProfileVersion.Fifa20 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeedHeat
-#if FROSTY_DEVELOPER
-                                    || ProfilesLibrary.DataVersion == (int)ProfileVersion.PlantsVsZombiesBattleforNeighborville
-#endif
-                                )
-                        {
-                            foreach (string casFilename in Directory.EnumerateFiles(fs.BasePath + patchPath, "*.cas", SearchOption.AllDirectories))
-                            {
-                                FileInfo casFi = new FileInfo(casFilename);
-                                string destPath = casFi.Directory.FullName.ToLower().Replace("\\" + patchPath.ToLower(), "\\" + modDirName.ToLower() + "\\" + patchPath.ToLower());
-                                string tempPath = Path.Combine(destPath, casFi.Name);
-
-                                if (!Directory.Exists(destPath))
-                                    Directory.CreateDirectory(destPath);
-
-                                cmdArgs.Add(new HardLinkStruct(tempPath, casFi.FullName, false));
-                            }
-                        }
+                        links.Add(new FileLink(Path.Combine(destPath, casFi.Name), casFi.FullName));
                     }
                 }
 
@@ -1636,30 +1557,14 @@ namespace Frosty.ModSupport
                     {
                         string tempPath = Path.Combine(destPath, fi.Name);
                         if (fi.Extension == ".cas")
-                        {
-                            if (File.Exists(tempPath))
-                                continue;
-                            cmdArgs.Add(new HardLinkStruct(tempPath, fi.FullName, false));
-                        }
+                            links.Add(new FileLink(tempPath, fi.FullName));
                         else if (fi.Extension == ".cat")
                             fi.CopyTo(tempPath, false);
                     }
                 }
 
-                if (cmdArgs.Count > 0)
-                {
-                    string reason = "New patch detected.";
-                    if (newInstallation)
-                        reason = "New installation detected.";
-
-                    FrostyMessageBox.Show(reason + "\r\n\r\nFrosty will create hard links from the original game files into ModData. This does not require administrator privileges. The game folder and ModData must be on the same filesystem.", "Frosty Toolsuite");
-                    if (!RunHardLinkProcess(cmdArgs))
-                    {
-                        Directory.Delete(modDataPath, true);
-                        FrostyMessageBox.Show("One or more hard links could not be created. Make sure the game folder and ModData are on the same filesystem, the filesystem supports hard links, and the destination is writable.", "Frosty Editor");
-                        return -1;
-                    }
-                }
+                if (!TryCreateLinks(() => links.ForEach(link => HardLink.Create(link.Dest, link.Source))))
+                    return -1;
 
                 // set max threads to processor amount (stop hitching)
                 ThreadPool.GetMaxThreads(out int workerThreads, out int completionPortThreads);
@@ -1670,7 +1575,8 @@ namespace Frosty.ModSupport
                 Logger.Log("Applying Mods");
                 App.Logger.Log("Applying Mods");
 
-                cmdArgs.Clear();
+                // unmodified superbundles, linked once all modified ones have been written
+                List<FileLink> superBundleLinks = new List<FileLink>();
 
                 if (ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeedHeat
 #if FROSTY_DEVELOPER
@@ -1736,7 +1642,7 @@ namespace Frosty.ModSupport
                             if (!Directory.Exists(sbFi.DirectoryName))
                                 Directory.CreateDirectory(sbFi.DirectoryName);
 
-                            cmdArgs.Add(new HardLinkStruct(sbFi.FullName, srcPath, false));
+                            superBundleLinks.Add(new FileLink(sbFi.FullName, srcPath));
                         }
                         if (!completedAction.SbModified)
                         {
@@ -1746,7 +1652,7 @@ namespace Frosty.ModSupport
                             if (!Directory.Exists(sbFi.DirectoryName))
                                 Directory.CreateDirectory(sbFi.DirectoryName);
 
-                            cmdArgs.Add(new HardLinkStruct(sbFi.FullName, srcPath, false));
+                            superBundleLinks.Add(new FileLink(sbFi.FullName, srcPath));
                         }
                     }
                 }
@@ -1957,7 +1863,7 @@ namespace Frosty.ModSupport
                             if (!Directory.Exists(sbFi.DirectoryName))
                                 Directory.CreateDirectory(sbFi.DirectoryName);
 
-                            cmdArgs.Add(new HardLinkStruct(sbFi.FullName, srcPath, false));
+                            superBundleLinks.Add(new FileLink(sbFi.FullName, srcPath));
                         }
 
                         if (!completedAction.SbModified)
@@ -1968,7 +1874,7 @@ namespace Frosty.ModSupport
                             if (!Directory.Exists(sbFi.DirectoryName))
                                 Directory.CreateDirectory(sbFi.DirectoryName);
 
-                            cmdArgs.Add(new HardLinkStruct(sbFi.FullName, srcPath, false));
+                            superBundleLinks.Add(new FileLink(sbFi.FullName, srcPath));
                         }
 
                         if (completedAction.CasRefs.Count != 0)
@@ -1980,12 +1886,24 @@ namespace Frosty.ModSupport
                     }
                 }
                 
-                cancelToken.ThrowIfCancellationRequested();
-                if (cmdArgs.Count > 0 && !RunHardLinkProcess(cmdArgs))
-                    throw new IOException("Failed to create one or more hard links for unmodified TOC/SB files.");
-
                 // reset threadpool
                 ThreadPool.SetMaxThreads(workerThreads, completionPortThreads);
+
+                cancelToken.ThrowIfCancellationRequested();
+                bool superBundlesLinked = TryCreateLinks(() =>
+                {
+                    foreach (FileLink link in superBundleLinks)
+                    {
+                        // a file already present was written by us and must be kept
+                        if (!File.Exists(link.Source) || File.Exists(link.Dest))
+                            continue;
+
+                        HardLink.Create(link.Dest, link.Source);
+                        links.Add(link);
+                    }
+                });
+                if (!superBundlesLinked)
+                    return -1;
 
                 Logger.Log("Writing Archive Data");
                 App.Logger.Log("Writing Archive Data");
@@ -2134,6 +2052,9 @@ namespace Frosty.ModSupport
                     CopyFileIfRequired(fs.BasePath + "Data/initfs_Win32", modDataPath + "Data/initfs_Win32");
                 }
 
+                // remember what was linked, so it can be verified on the next launch
+                File.WriteAllText(Path.Combine(modDataPath, patchPath, LinkListName), JsonConvert.SerializeObject(links, Formatting.Indented));
+
                 // create the frosty mod list file
                 File.WriteAllText(Path.Combine(modDataPath, patchPath, "mods.json"), JsonConvert.SerializeObject(GenerateModInfoList(modPaths, rootPath), Formatting.Indented));
 
@@ -2143,6 +2064,10 @@ namespace Frosty.ModSupport
             }
             else
             {
+                // pick up any data files which were added or replaced since the last launch
+                if (!TryCreateLinks(() => LinkBaseFolders(modDataPath, patchPath)))
+                    return -1;
+
                 App.Logger.Log("Launching with previously generated data.");
             }
 
@@ -2295,7 +2220,10 @@ namespace Frosty.ModSupport
                     if (currentCasStream != null)
                     {
                         currentCasStream.Dispose();
-                        casIndex++;
+
+                        // never overwrite an existing cas, it may be linked to the game's data
+                        do casIndex++;
+                        while (File.Exists(string.Format("{0}\\cas_{1}.cas", catalog, casIndex.ToString("D2"))));
                     }
 
                     FileInfo casFi = new FileInfo(string.Format("{0}\\cas_{1}.cas", catalog, casIndex.ToString("D2")));
@@ -2481,9 +2409,6 @@ namespace Frosty.ModSupport
                 RecursiveDeleteFiles(modPath);
                 foreach (string catalog in fs.Catalogs)
                 {
-                    string basePatchCatalog = fs.ResolvePath("native_patch/" + catalog);
-                    if (ProfilesLibrary.DataVersion == (int)ProfileVersion.Battlefield5) //woo patch folder
-                        basePatchCatalog = fs.ResolvePath("native_data/" + catalog);
                     string modDataCatalog = $"{modPath}/{catalog}";
 
                     if (Directory.Exists(modDataCatalog))
@@ -2492,10 +2417,9 @@ namespace Frosty.ModSupport
                         {
                             FileInfo fi = new FileInfo(filename);
 
-                            // Keep base CAS files only when the ModData copy is a hard link to the original.
-                            string baseFile = basePatchCatalog + "/" + fi.Name;
-                            if (!File.Exists(baseFile) || (fi.Attributes & FileAttributes.ReparsePoint) != 0 || !AreHardLinked(fi.FullName, baseFile))
-                                File.Delete(fi.FullName);
+                            // generated files and links are both recreated, deleting a link
+                            // leaves the game's file untouched
+                            HardLink.Delete(fi.FullName);
                         }
                     }
                 }
@@ -2566,7 +2490,7 @@ namespace Frosty.ModSupport
                     if (fi.Name.ToLower() == "layout.toc")
                         continue;
 
-                    fi.Delete();
+                    HardLink.Delete(fi.FullName);
                 }
             }
 
@@ -2577,139 +2501,65 @@ namespace Frosty.ModSupport
             }
         }
 
-        private bool RunHardLinkProcess(List<HardLinkStruct> cmdArgs)
-        {
-            foreach (HardLinkStruct arg in cmdArgs)
-            {
-                try
-                {
-                    bool success;
-                    if (arg.isFolder)
-                    {
-                        success = CreateHardLinksForDirectory(arg.dest, arg.src);
-                    }
-                    else
-                    {
-                        string destinationDirectory = Path.GetDirectoryName(arg.dest);
-                        if (!string.IsNullOrEmpty(destinationDirectory))
-                            Directory.CreateDirectory(destinationDirectory);
-                        success = TryCreateHardLink(arg.dest, arg.src);
-                    }
-
-                    if (!success)
-                    {
-                        Logger.Log("Failed to create hard link: {0} -> {1}", arg.src, arg.dest);
-                        return false;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Log("Failed to create hard link: {0} -> {1}. {2}", arg.src, arg.dest, ex);
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private bool CreateHardLinksForDirectory(string destinationDirectory, string sourceDirectory)
-        {
-            if (!Directory.Exists(sourceDirectory))
-                return false;
-
-            // Replace an old directory symlink with a real directory before populating it.
-            if (Directory.Exists(destinationDirectory))
-            {
-                FileAttributes attributes = File.GetAttributes(destinationDirectory);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                    Directory.Delete(destinationDirectory, false);
-            }
-
-            Directory.CreateDirectory(destinationDirectory);
-
-            foreach (string sourceSubdirectory in Directory.GetDirectories(sourceDirectory))
-            {
-                FileAttributes attributes = File.GetAttributes(sourceSubdirectory);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    Logger.Log("Cannot hard-link directory tree containing a directory reparse point: {0}", sourceSubdirectory);
-                    return false;
-                }
-
-                string destinationSubdirectory = Path.Combine(destinationDirectory, Path.GetFileName(sourceSubdirectory));
-                if (!CreateHardLinksForDirectory(destinationSubdirectory, sourceSubdirectory))
-                    return false;
-            }
-
-            foreach (string sourceFile in Directory.GetFiles(sourceDirectory))
-            {
-                FileAttributes attributes = File.GetAttributes(sourceFile);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    Logger.Log("Cannot hard-link a reparse-point file: {0}", sourceFile);
-                    return false;
-                }
-
-                string destinationFile = Path.Combine(destinationDirectory, Path.GetFileName(sourceFile));
-                if (!TryCreateHardLink(destinationFile, sourceFile))
-                    return false;
-            }
-
-            return true;
-        }
-
-        private bool TryCreateHardLink(string destinationFile, string sourceFile)
-        {
-            if (!File.Exists(sourceFile))
-                return false;
-
-            if (File.Exists(destinationFile))
-            {
-                FileAttributes attributes = File.GetAttributes(destinationFile);
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    // Remove an old symlink left by a previous version of Frosty.
-                    File.Delete(destinationFile);
-                }
-                else
-                {
-                    // Make repeated runs safe when this destination is already the right hard link.
-                    return AreHardLinked(destinationFile, sourceFile);
-                }
-            }
-
-            if (CreateHardLink(destinationFile, sourceFile, IntPtr.Zero))
-                return true;
-
-            // A link may have been created by another process between the existence check and API call.
-            return File.Exists(destinationFile) && AreHardLinked(destinationFile, sourceFile);
-        }
-
-        private bool AreHardLinked(string firstPath, string secondPath)
+        private bool TryCreateLinks(Action action)
         {
             try
             {
-                if (!File.Exists(firstPath) || !File.Exists(secondPath))
-                    return false;
-
-                using (FileStream firstStream = new FileStream(firstPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (FileStream secondStream = new FileStream(secondPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    ByHandleFileInformation firstInfo;
-                    ByHandleFileInformation secondInfo;
-                    if (!GetFileInformationByHandle(firstStream.SafeFileHandle, out firstInfo) ||
-                        !GetFileInformationByHandle(secondStream.SafeFileHandle, out secondInfo))
-                        return false;
-
-                    return firstInfo.VolumeSerialNumber == secondInfo.VolumeSerialNumber &&
-                           firstInfo.FileIndexHigh == secondInfo.FileIndexHigh &&
-                           firstInfo.FileIndexLow == secondInfo.FileIndexLow;
-                }
+                action();
+                return true;
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
+                FileLogger.LogException("Creating hard links", ex);
+                App.Logger.LogError("{0}", ex.Message);
+                FrostyMessageBox.Show("Frosty could not link the game data into ModData.\r\n\r\n" + ex.Message + "\r\n\r\nHard links require ModData and the game data to be on the same drive, formatted with a file system that supports them (NTFS on Windows, not exFAT; under Wine, a native Linux file system such as ext4 or btrfs). Also check that you have write access to the game folder.", "Frosty Toolsuite");
                 return false;
             }
+        }
+
+        private void LinkBaseFolders(string modDataPath, string patchPath)
+        {
+            if (ProfilesLibrary.DataVersion == (int)ProfileVersion.StarWarsBattlefrontII)
+            {
+                Directory.CreateDirectory(modDataPath + "Data");
+                HardLink.MirrorDirectory(modDataPath + "Data\\Win32", fs.BasePath + "Data\\Win32");
+            }
+            else if (patchPath == "Data")
+            {
+                // Data is where modified files get written, so it cannot be mirrored
+                Directory.CreateDirectory(modDataPath + "Data");
+            }
+            else
+            {
+                HardLink.MirrorDirectory(modDataPath + "Data", fs.BasePath + "Data");
+            }
+
+            if (ProfilesLibrary.DataVersion == (int)ProfileVersion.DragonAgeInquisition || ProfilesLibrary.DataVersion == (int)ProfileVersion.Battlefield4 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeed || ProfilesLibrary.DataVersion == (int)ProfileVersion.PlantsVsZombiesGardenWarfare2 || ProfilesLibrary.DataVersion == (int)ProfileVersion.NeedForSpeedRivals)
+            {
+                Directory.CreateDirectory(modDataPath + "Update");
+
+                foreach (string path in Directory.EnumerateDirectories(fs.BasePath + "Update"))
+                {
+                    DirectoryInfo di = new DirectoryInfo(path);
+
+                    // ignore the patch directory
+                    if (di.Name.ToLower() != "patch")
+                        HardLink.MirrorDirectory(modDataPath + "Update\\" + di.Name, di.FullName);
+                }
+            }
+            else if (ProfilesLibrary.DataVersion != (int)ProfileVersion.Fifa17)
+            {
+                HardLink.MirrorDirectory(modDataPath + "Update", fs.BasePath + "Update");
+            }
+        }
+
+        private static bool AreLinksCurrent(string linkListPath)
+        {
+            if (!File.Exists(linkListPath))
+                return false;
+
+            List<FileLink> links = JsonConvert.DeserializeObject<List<FileLink>>(File.ReadAllText(linkListPath));
+            return links != null && links.All(link => HardLink.IsLinked(link.Dest, link.Source));
         }
 
         public static void ExecuteProcess(string processName, string args, bool waitForExit = false, bool asAdmin = false, Dictionary<string, string> env = null)

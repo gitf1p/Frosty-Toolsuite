@@ -428,7 +428,7 @@ namespace Frosty.ModSupport
 
                     if (!containsBundlesToModify && isBase)
                     {
-                        // to prevent symlinking
+                        // to prevent linking
                         TocModified = true;
                         SbModified = true;
                         return;
