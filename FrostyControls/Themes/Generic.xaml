@@ -2195,11 +2195,10 @@
                                             Height="32" 
                                             ToolTip="Minimize">
                                         <Button.Content>
-                                            <TextBlock Text="&#xE949;" 
-                                                       FontFamily="Segoe MDL2 Assets" FontSize="10px" 
-                                                       RenderOptions.ClearTypeHint="Auto" 
-                                                       TextOptions.TextRenderingMode="Aliased" 
-                                                       TextOptions.TextFormattingMode="Display"/>
+                                            <Path Data="M 0,5.5 H 10"
+                                                  Width="10" Height="10"
+                                                  Stroke="{StaticResource FontColor}" StrokeThickness="1"
+                                                  RenderOptions.EdgeMode="Aliased" />
                                         </Button.Content>
                                     </Button>
                                     <Button x:Name="maximizeButton" 
@@ -2210,11 +2209,10 @@
                                             Height="32" 
                                             ToolTip="Maximize">
                                         <Button.Content>
-                                            <TextBlock Text="&#xE739;" 
-                                                       FontFamily="Segoe MDL2 Assets" FontSize="10px" 
-                                                       RenderOptions.ClearTypeHint="Auto" 
-                                                       TextOptions.TextRenderingMode="Aliased" 
-                                                       TextOptions.TextFormattingMode="Display"/>
+                                            <Path Data="M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z"
+                                                  Width="10" Height="10"
+                                                  Stroke="{StaticResource FontColor}" StrokeThickness="1"
+                                                  RenderOptions.EdgeMode="Aliased" />
                                         </Button.Content>
                                     </Button>
                                     <Button x:Name="restoreButton" 
@@ -2226,11 +2224,10 @@
                                             Visibility="Collapsed" 
                                             ToolTip="Restore Down">
                                         <Button.Content>
-                                            <TextBlock Text="&#xE923;" 
-                                                       FontFamily="Segoe MDL2 Assets" FontSize="10px" 
-                                                       RenderOptions.ClearTypeHint="Auto" 
-                                                       TextOptions.TextRenderingMode="Aliased" 
-                                                       TextOptions.TextFormattingMode="Display"/>
+                                            <Path Data="M 0.5,2.5 H 7.5 V 9.5 H 0.5 Z M 2.5,2.5 V 0.5 H 9.5 V 7.5 H 7.5"
+                                                  Width="10" Height="10"
+                                                  Stroke="{StaticResource FontColor}" StrokeThickness="1"
+                                                  RenderOptions.EdgeMode="Aliased" />
                                         </Button.Content>
                                     </Button>
                                     <Button x:Name="closeButton" 
@@ -2240,11 +2237,9 @@
                                             Height="32" 
                                             ToolTip="Close">
                                         <Button.Content>
-                                            <TextBlock Text="&#xE106;" 
-                                                       FontFamily="Segoe MDL2 Assets" FontSize="10px" 
-                                                       RenderOptions.ClearTypeHint="Auto" 
-                                                       TextOptions.TextRenderingMode="Aliased" 
-                                                       TextOptions.TextFormattingMode="Display"/>
+                                            <Path Data="M 0.5,0.5 L 9.5,9.5 M 9.5,0.5 L 0.5,9.5"
+                                                  Width="10" Height="10"
+                                                  Stroke="{StaticResource FontColor}" StrokeThickness="1" />
                                         </Button.Content>
                                         <Button.Style>
                                             <Style TargetType="{x:Type Button}">
