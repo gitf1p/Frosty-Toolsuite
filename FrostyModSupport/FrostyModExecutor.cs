@@ -269,6 +269,9 @@ namespace Frosty.ModSupport
                 // pull existing bundles from asset manager
                 HashSet<int> bundles = new HashSet<int>();
 
+                // last step reached for a handled chunk, reported if processing throws
+                string step = "start";
+
               try
               {
                 FileLogger.Log("  Processing resource: name='{0}' type={1} handler=0x{2:X8} hasHandler={3} isModified={4}",
@@ -527,14 +530,28 @@ namespace Frosty.ModSupport
                         if (resource.HasHandler)
                         {
                             HandlerExtraData extraData;
+                            step = "reading mod data";
                             byte[] data = fmod.GetResourceData(resource);
 
                             if (modifiedChunks.TryGetValue(guid, out ChunkAssetEntry entry))
                             {
-                                extraData = (HandlerExtraData)entry.ExtraData;
+                                step = "reusing existing chunk entry";
+                                extraData = entry.ExtraData as HandlerExtraData;
+                                if (extraData == null)
+                                {
+                                    FileLogger.Log("    WARNING: existing entry for chunk '{0}' has no handler data, creating it.", guid);
+                                    extraData = new HandlerExtraData();
+                                    // the two handler kinds don't share a type usable in a conditional expression
+                                    if ((uint)resource.Handler == 0xBD9BFB65)
+                                        extraData.Handler = new Frosty.Core.Handlers.LegacyCustomActionHandler();
+                                    else
+                                        extraData.Handler = App.PluginManager.GetCustomHandler((uint)resource.Handler);
+                                    entry.ExtraData = extraData;
+                                }
                             }
                             else
                             {
+                                step = "creating chunk handler";
                                 entry = new ChunkAssetEntry();
                                 extraData = new HandlerExtraData();
 
@@ -555,6 +572,7 @@ namespace Frosty.ModSupport
                                 }
 
                                 // add in existing bundles
+                                step = "looking up base chunk";
                                 var chunkEntry = am.GetChunkEntry(guid);
                                 bundles.Add(chunksBundleHash);
                                 if (chunkEntry == null)
@@ -565,7 +583,14 @@ namespace Frosty.ModSupport
                                 {
                                     foreach (int bid in chunkEntry.Bundles)
                                     {
-                                        bundles.Add(HashBundle(am.GetBundleEntry(bid)));
+                                        step = "reading base chunk bundle " + bid;
+                                        BundleEntry baseBundle = am.GetBundleEntry(bid);
+                                        if (baseBundle?.Name == null)
+                                        {
+                                            FileLogger.Log("    WARNING: chunk '{0}' refers to missing bundle id {1}, skipping it.", guid, bid);
+                                            continue;
+                                        }
+                                        bundles.Add(HashBundle(baseBundle));
                                     }
                                 }
 
@@ -574,6 +599,7 @@ namespace Frosty.ModSupport
                             }
 
                             // merge new and old data together
+                            step = "merging data";
                             if (extraData.Handler != null)
                             {
                                 FileLogger.Log("    Calling Chunk handler.Load for guid='{0}'...", guid);
@@ -757,8 +783,8 @@ namespace Frosty.ModSupport
               catch (Exception ex)
               {
                   FileLogger.LogException(
-                      string.Format("ProcessModResources — resource name='{0}' type={1} handler=0x{2:X8} hasHandler={3}",
-                          resource.Name, resource.Type, (uint)resource.Handler, resource.HasHandler),
+                      string.Format("ProcessModResources — resource name='{0}' type={1} handler=0x{2:X8} hasHandler={3} step={4}",
+                          resource.Name, resource.Type, (uint)resource.Handler, resource.HasHandler, step),
                       ex);
                   App.Logger.LogError("Failed to process mod resource '{0}' ({1}): {2}", resource.Name, resource.Type, ex.Message);
                   throw;
